@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Robot data and vendor models
+face_hashes.txt
+*.kmodel
+private_data/
+face_data/
