@@ -1,6 +1,6 @@
 --- a/main.py
 +++ b/main.py
-@@ -2,2 +2,25 @@
+@@ -2,3 +2,26 @@
  import gc
 +
 +# SHA-256 support depends on the installed MaixPy firmware.
@@ -25,7 +25,9 @@
 +        raise RuntimeError("SHA256 module unavailable")
 +    digest = hashlib.sha256(payload).digest()
 +    return "".join("%02x" % b for b in digest)
-
+-
++
+ from maix import KPU
 @@ -125,2 +148,12 @@
                  start_processing = False
 +                try:
