@@ -1,0 +1,147 @@
+--- a/main.py
++++ b/main.py
+@@ -2,2 +2,26 @@
+ import gc
++
++# SHA-256 support depends on the installed MaixPy firmware.
++try:
++    import uhashlib as hashlib
++except ImportError:
++    try:
++        import hashlib
++    except ImportError:
++        hashlib = None
++
++HASH_LOG = "/sd/face_hashes.txt"
++hash_status = "SHA256: Ready" if hashlib is not None else "SHA256: Unavailable"
++
++def hash_face(feature):
++    # Serialize the enrolled feature, not the person ID.
++    if isinstance(feature, (bytes, bytearray)):
++        payload = bytes(feature)
++    else:
++        payload = repr(feature).encode("utf-8")
++    if hashlib is None:
++        raise RuntimeError("SHA256 module unavailable")
++    digest = hashlib.sha256(payload).digest()
++    return "".join("%02x" % b for b in digest)
++
+ from maix import KPU
+@@ -42,17 +66,50 @@
+ 
+-start_processing = False
+-BOUNCE_PROTECTION = 50
+-
++# K1: short press enrolls; long press removes the most recent record.
++# Keep K1 released during startup so its idle level can be detected.
+ fm.register(board_info.BOOT_KEY, fm.fpioa.GPIOHS0)
+ key_gpio = GPIO(GPIO.GPIOHS0, GPIO.IN)
+-def set_key_state(*_):
+-    global start_processing
+-    start_processing = True
+-    time.sleep_ms(BOUNCE_PROTECTION)
+-key_gpio.irq(set_key_state, GPIO.IRQ_RISING, GPIO.WAKEUP_NOT_SUPPORT)
+-
++idle_level = key_gpio.value()
++raw_level = idle_level
++stable_level = idle_level
++changed_at = time.ticks_ms()
++pressed_at = None
++LONG_PRESS_MS = 1500
++DEBOUNCE_MS = 50
+ 
+ record_ftrs = []
++record_hashes = []
+ THRESHOLD = 80.5
+ recog_flag = False
++notice = "Ready"
++
++def read_key_action():
++    global raw_level, stable_level, changed_at, pressed_at
++    now = time.ticks_ms()
++    level = key_gpio.value()
++    if level != raw_level:
++        raw_level = level
++        changed_at = now
++    if raw_level != stable_level and time.ticks_diff(now, changed_at) >= DEBOUNCE_MS:
++        stable_level = raw_level
++        if stable_level != idle_level:
++            pressed_at = now
++        elif pressed_at is not None:
++            duration = time.ticks_diff(now, pressed_at)
++            pressed_at = None
++            return "delete" if duration >= LONG_PRESS_MS else "enroll"
++    return None
++
++def save_hash_records():
++    # Keep only the current session's active enrollment digests.
++    # Raw face features remain in RAM and are never written to this file.
++    global hash_status
++    try:
++        with open(HASH_LOG, "w") as log:
++            for i, digest in enumerate(record_hashes):
++                if digest is not None:
++                    log.write("Face %d SHA256: %s\n" % (i + 1, digest))
++        hash_status = "SHA256: Saved" if all(d is not None for d in record_hashes) else "SHA256: Error"
++    except Exception as error:
++        print("Hash file error:", error)
++        hash_status = "SHA256: Error"
+ 
+@@ -81,2 +138,17 @@
+     fps = clock.fps()
++    action = read_key_action()
++    if action == "delete":
++        if record_ftrs:
++            removed = len(record_ftrs)
++            record_ftrs.pop()
++            record_hashes.pop()
++            save_hash_records()
++            notice = "Deleted face %d" % removed
++            print(notice)
++        else:
++            notice = "No face to delete"
++    elif action == "enroll" and len(dect) != 1:
++        notice = "Show exactly one face"
++    elif action == "enroll" and len(record_ftrs) >= 3:
++        notice = "Full: hold K1 to delete"
+     if len(dect) > 0:
+@@ -105,3 +177,3 @@
+                 if max_score > THRESHOLD:
+-                    img.draw_string(0, 195, "persion:%d,score:%2.1f" %(index, max_score), color=(0, 255, 0), scale=2)
++                    img.draw_string(0, 195, "person:%d,score:%2.1f" %(index, max_score), color=(0, 255, 0), scale=2)
+                     recog_flag = True
+@@ -116,3 +188,3 @@
+                     # else:
+-                    #     img.draw_string(0, 195, "persion:%d,score:%2.1f" %(index, max_score), color=(0, 255, 0), scale=2)
++                    #     img.draw_string(0, 195, "person:%d,score:%2.1f" %(index, max_score), color=(0, 255, 0), scale=2)
+                 else:
+@@ -120,6 +192,17 @@
+             del scores
+-            if start_processing:
+-                record_ftrs.append(feature)
+-                print("record_ftrs:%d" % len(record_ftrs))
+-                start_processing = False
++            if action == "enroll" and len(dect) == 1 and len(record_ftrs) < 3:
++                if recog_flag:
++                    notice = "Already enrolled"
++                else:
++                    record_ftrs.append(feature)
++                    digest = None
++                    try:
++                        digest = hash_face(feature)
++                        print("Face %d SHA256: %s" % (len(record_ftrs), digest))
++                    except Exception as error:
++                        print("Hash error:", error)
++                    record_hashes.append(digest)
++                    save_hash_records()
++                    notice = "Enrolled face %d" % len(record_ftrs)
++                    print(notice)
+ 
+@@ -144,3 +227,6 @@
+     img.draw_string(0, 0, "%2.1ffps" %(fps), color=(0, 60, 255), scale=2.0)
+-    img.draw_string(0, 215, "press boot key to regist face", color=(255, 100, 0), scale=2.0)
++    img.draw_string(0, 215, "K1 tap:add hold:undo", color=(255, 100, 0), scale=2.0)
++    img.draw_string(0, 25, "Faces: %d/3" % len(record_ftrs), color=(255, 255, 0), scale=2)
++    img.draw_string(0, 45, notice, color=(255, 255, 0), scale=1.5)
++    img.draw_string(0, 175, hash_status, color=(255, 255, 0), scale=2)
+     lcd.display(img)
