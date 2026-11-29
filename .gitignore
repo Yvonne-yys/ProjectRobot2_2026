@@ -227,3 +227,6 @@ face_hashes.txt
 *.kmodel
 private_data/
 face_data/
+biometric_data/
+face_photos/
+credentials/
